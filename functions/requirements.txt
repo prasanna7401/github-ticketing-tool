@@ -1,0 +1,9 @@
+azure-functions
+requests
+msal
+azure-identity
+PyJWT[crypto]
+cryptography
+azure-keyvault-secrets
+azure-communication-email
+azure-data-tables

@@ -1,0 +1,81 @@
+name: Auto-update Issues (New)
+on:
+  issues:
+    types: [opened]
+
+jobs:
+  update-issue:
+    name: Setup priority & start date
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+      checks: write
+      pull-requests: write
+
+    env:
+      PROJECT_V2_ID: ${{ vars.PROJECT_V2_ID }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Check for 'request' label
+        id: check_label
+        run: |
+          # Determine whether the issue has the 'request' label and expose as output has_request
+          if [ -f "$GITHUB_EVENT_PATH" ]; then
+            labels=$(jq -r '.issue.labels[]?.name // empty' <"$GITHUB_EVENT_PATH" | tr '\n' ' ')
+            echo "Found labels: $labels"
+            if echo "$labels" | grep -qw "request"; then
+              echo "has_request=true" >> $GITHUB_OUTPUT
+            else
+              echo "has_request=false" >> $GITHUB_OUTPUT
+            fi
+          else
+            # If no event payload is present, default to continuing the job
+            echo "has_request=true" >> $GITHUB_OUTPUT
+          fi
+      - name: Setup Python
+        if: ${{ steps.check_label.outputs.has_request == 'true' }}
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+      - name: Cache pip
+        if: ${{ steps.check_label.outputs.has_request == 'true' }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('.github/scripts/requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      - name: Install Python dependencies
+        if: ${{ steps.check_label.outputs.has_request == 'true' }}
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r .github/scripts/requirements.txt
+
+      - name: Create GitHub App installation token
+        if: ${{ steps.check_label.outputs.has_request == 'true' }}
+        id: create_install_token
+        env:
+          GH_APP_PVT_KEY: ${{ secrets.GH_APP_PVT_KEY }}
+          GH_APP_ID: ${{ vars.GH_APP_ID }}
+          GH_INSTALLATION_ID: ${{ vars.GH_INSTALLATION_ID }}
+        run: |
+          python .github/scripts/create_install_token.py
+
+      - name: Update project (priority + start date)
+        if: ${{ steps.check_label.outputs.has_request == 'true' }}
+        id: update_project
+        env:
+          FIELD_NAME: 'Priority'
+          CRITICAL_WORDS: 'urgent, important, critical'
+          PRIORITY_EMAILS: ${{ vars.PRIORITY_EMAILS }}
+          PROJECT_V2_ID: ${{ env.PROJECT_V2_ID }}
+          GITHUB_TOKEN: ${{ steps.create_install_token.outputs.token }}
+        run: |
+          python .github/scripts/update_project.py

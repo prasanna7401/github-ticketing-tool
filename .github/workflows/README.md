@@ -1,0 +1,1 @@
+To activate these workflows, remove the `.example` from the filename.

@@ -1,0 +1,62 @@
+name: PR tests for Functions
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'functions/**/*.py'
+      - 'functions/**/*.json'
+      - 'functions/requirements.txt'
+  
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  quick-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Restore pip cache
+        uses: actions/cache@v4
+        with:
+          path: .pr_env
+          key: ${{ runner.os }}-pip-${{ hashFiles('functions/requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      - name: Install dependencies (fast)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r functions/requirements.txt --target=".pr_env/lib/site-packages"
+          python -m pip install -r .github/scripts/requirements.txt
+
+      - name: Run Python syntax check
+        run: |
+          python -m compileall -q functions || (echo 'Python syntax errors found' && false)
+          python -m compileall -q .github/scripts || (echo 'Python syntax errors found' && false)
+
+      - name: Validate JSON files under functions/
+        run: |
+          python - <<'PY'
+          import sys, json, pathlib
+          errors = 0
+          for p in pathlib.Path('functions').rglob('*.json'):
+              try:
+                  json.load(p.open())
+              except Exception as e:
+                  print(f'JSON parse error in {p}: {e}', file=sys.stderr)
+                  errors += 1
+          sys.exit(errors)
+          PY
+
+      - name: Run unit tests (if any)
+        run: |
+          if [ -d tests ]; then pytest -q || (echo 'pytest failures' && false); else echo 'No tests directory'; fi

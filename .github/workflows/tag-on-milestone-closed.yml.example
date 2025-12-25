@@ -1,0 +1,69 @@
+name: Version Tag once milestone closed
+
+on:
+  milestone:
+    types: [closed]
+
+permissions:
+  contents: write
+
+jobs:
+  tag-on-milestone-closed:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read milestone title
+        id: milestone
+        run: |
+          if [ -f "$GITHUB_EVENT_PATH" ]; then
+            title=$(jq -r .milestone.title <"$GITHUB_EVENT_PATH")
+            echo "milestone_title<<EOF" >> $GITHUB_OUTPUT
+            echo "$title" >> $GITHUB_OUTPUT
+            echo "EOF" >> $GITHUB_OUTPUT
+          else
+            echo "milestone_title=" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Create and push tag
+        env:
+          MILESTONE_TITLE: ${{ steps.milestone.outputs.milestone_title }}
+        run: |
+          set -euo pipefail
+          title="${MILESTONE_TITLE:-}"
+          if [ -z "$title" ] || [ "$title" = "null" ]; then
+            echo "No milestone title found, exiting"
+            exit 0
+          fi
+
+          # sanitize: lowercase, replace non-alnum / dot/underscore/dash with '-', trim leading/trailing '-'
+          tag=$(echo "$title" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g' | sed -E 's/^-+|-+$//g')
+          # We always tag the main branch; tag prefix can be applied by adjusting this workflow if needed.
+          
+          if [ -z "$tag" ]; then
+            echo "Sanitized tag is empty, skipping"
+            exit 0
+          fi
+
+          echo "Tag to create: $tag"
+
+          # configure git author for the tag operation
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # ensure we have main checked out and up-to-date
+          git fetch origin main:refs/remotes/origin/main
+          git checkout origin/main
+
+          # skip if tag already exists on origin
+          if git ls-remote --tags origin "refs/tags/$tag" | grep -q "refs/tags/$tag"; then
+            echo "Tag $tag already exists on remote, skipping"
+            exit 0
+          fi
+
+          git tag -a "$tag" -m "Tag created from milestone: $title"
+          git push origin "refs/tags/$tag"
+          echo "Pushed tag $tag"

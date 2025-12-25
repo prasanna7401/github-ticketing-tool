@@ -1,0 +1,70 @@
+name: Notify requester on issue events
+on:
+  issues:
+    types: [assigned, closed, reopened]
+  issue_comment:
+    types: [created]
+
+jobs:
+  notify:
+    name: Notify requester
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+
+    env:
+      ACS_SENDER_ADDRESS: ${{ vars.ACS_SENDER_ADDRESS }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check for 'request' label
+        id: check_label
+        run: |
+          if [ -f "$GITHUB_EVENT_PATH" ]; then
+            labels=$(jq -r '.issue.labels[]?.name // empty' <"$GITHUB_EVENT_PATH" | tr '\n' ' ')
+            echo "Found labels: $labels"
+            if echo "$labels" | grep -qw "request"; then
+              echo "has_request=true" >> $GITHUB_OUTPUT
+            else
+              echo "has_request=false" >> $GITHUB_OUTPUT
+            fi
+          else
+            echo "has_request=true" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Setup Python
+        if: ${{ steps.check_label.outputs.has_request == 'true' }}
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Cache pip
+        if: ${{ steps.check_label.outputs.has_request == 'true' }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('.github/scripts/requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      - name: Install Python dependencies
+        if: ${{ steps.check_label.outputs.has_request == 'true' }}
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r .github/scripts/requirements.txt
+
+      - name: Notify requester via ACS
+        if: ${{ steps.check_label.outputs.has_request == 'true' }}
+        env:
+          ACS_CONN_STRING: ${{ secrets.ACS_CONN_STRING }}
+          ACS_SENDER_ADDRESS: ${{ vars.ACS_SENDER_ADDRESS }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_TOKEN: ${{ github.token }}
+          EMAIL_LOGO_URL: ${{ vars.EMAIL_LOGO_URL }}
+          ACS_REPLY_TO_ADDRESS: ${{ vars.ACS_REPLY_TO_ADDRESS }}
+        run: |
+          python .github/scripts/notify_requester.py
